@@ -722,10 +722,10 @@ static std::string SettingLabel(const ConfigSetting *setting) {
 	}
 	std::string key(setting->IniKey()), label;
 	if (key.rfind("fcombo", 0) == 0) {
-		return "Custom button " + StringFromInt(atoi(key.c_str() + 6) + 1);
+		return std::string(Tr("Custom button")) + " " + StringFromInt(atoi(key.c_str() + 6) + 1);
 	}
 	if (setting->type_ == ConfigSetting::Type::TYPE_CUSTOM_BUTTON) {
-		return "Custom button " + StringFromInt(atoi(key.c_str() + 6) + 1);
+		return std::string(Tr("Custom button")) + " " + StringFromInt(atoi(key.c_str() + 6) + 1);
 	}
 	const std::map<std::string, const char *> controls{{"ActionButtonCenterX", "Action buttons"},
 													   {"DPadX", "D-pad"},
@@ -1254,7 +1254,8 @@ void Launcher::EditCheats(Entry &entry) {
 				 const bool ok =
 					 ImportCheatsFromDatabase(GetSysDirectory(DIRECTORY_CHEATS) / "cheat.db", entry.id, engine.CheatFilename(), &count);
 				 Message("Import cheats",
-						 ok ? StringFromFormat("Imported %d cheat lines", count) : "Could not import cheats for this game.");
+						 ok ? StringFromFormat(Tr("Imported %d cheat lines").data(), count)
+							: std::string(Tr("Could not import cheats for this game.")));
 				 g_Config.bReloadCheats = true;
 			 }},
 			{"Import cheat file", ">",
@@ -1450,7 +1451,7 @@ void Launcher::AchievementBrowser(Entry *entry) {
 							 const auto *achievement = list->buckets[b].achievements[i];
 							 const std::string title = achievement->title, detail = achievement->description;
 							 rows.push_back({title,
-											 StringFromFormat("%u pts - %s", achievement->points,
+											 StringFromFormat(Tr("%u pts - %s").data(), achievement->points,
 															  std::string(Tr(achievement->unlocked ? "Unlocked" : "Locked")).c_str()),
 											 [this, title, detail](int) { Message(title, detail); }});
 						 }
@@ -3258,7 +3259,7 @@ int Launcher::Rows(UiText rawtitleView, const std::function<std::vector<Row>()> 
 			Center(WIDTH / 2, HEIGHT - 122, status, 18);
 		}
 		if (!page.hints.empty()) {
-			Footer(page.hints);
+			Footer(Tr(page.hints));
 		} else if (selection >= (int)rows.size()) {
 			Footer("A  Open        B  Back");
 		} else {

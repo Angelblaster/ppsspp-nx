@@ -112,6 +112,9 @@ int main() {
 	assert(WithoutMnemonics("Save && load") == "Save & load");
 	assert(WithoutMnemonics("Library & storage") == "Library & storage");
 	assert(WithoutMnemonics("Ré&initialiser") == "Réinitialiser");
+	assert(WithoutMnemonics("재설정(&E)") == "재설정");
+	assert(WithoutMnemonics("파일 추출(&X)...") == "파일 추출...");
+	assert(WithoutMnemonics("(&&)") == "(&)");
 
 	assert(SliderValue(334.1f, 0, 1000, 1) == 334);
 	assert(SliderValue(-10, 0, 1000, 1) == 0);

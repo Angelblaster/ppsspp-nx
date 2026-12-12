@@ -119,6 +119,12 @@ private:
 inline std::string WithoutMnemonics(std::string_view text) {
 	std::string result;
 	for (size_t i = 0; i < text.size(); ++i) {
+		// Chinese, Japanese and Korean menus put the access key in parentheses after the label: "리셋(&R)".
+		if (text[i] == '(' && i + 3 < text.size() && text[i + 1] == '&' && text[i + 2] != '&' && text[i + 2] != ' ' &&
+			text[i + 3] == ')') {
+			i += 3;
+			continue;
+		}
 		if (text[i] == '&' && i + 1 < text.size()) {
 			if (text[i + 1] == '&') {
 				++i;
