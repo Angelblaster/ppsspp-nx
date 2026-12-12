@@ -3259,7 +3259,7 @@ int Launcher::Rows(UiText rawtitleView, const std::function<std::vector<Row>()> 
 			Center(WIDTH / 2, HEIGHT - 122, status, 18);
 		}
 		if (!page.hints.empty()) {
-			Footer(page.hints);
+			Footer(Tr(page.hints));
 		} else if (selection >= (int)rows.size()) {
 			Footer("A  Open        B  Back");
 		} else {
