@@ -1,0 +1,101 @@
+name: Switch NRO with updated translations
+
+# Puts assets/lang into the RomFS of a released PPSSPP.nro, so translation changes ship without
+# rebuilding the code (a full Switch build needs the Mesa SDK, which isn't public; see docs/switch.md).
+# The executable part of the NRO is copied unchanged.
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_release:
+        description: 'NaGaa95/ppsspp-nx release whose PPSSPP.nro is patched'
+        required: true
+        default: '1.1.3'
+      base_sha256:
+        description: 'SHA-256 of that PPSSPP.nro (leave empty to skip the check)'
+        required: false
+        default: 'da04fe6db3ea29376dfc4526d441f8b0c12607b34c6bb8da0f3868b54d8eded1'
+  push:
+    branches:
+    - master
+    - korean-translation
+    paths:
+    - 'assets/lang/**'
+    - 'scripts/switch-nro-romfs.py'
+    - '.github/workflows/switch-translations.yml'
+
+env:
+  BASE_REPOSITORY: NaGaa95/ppsspp-nx
+  DEFAULT_RELEASE: '1.1.3'
+  DEFAULT_SHA256: da04fe6db3ea29376dfc4526d441f8b0c12607b34c6bb8da0f3868b54d8eded1
+  # switchbrew/switch-tools, for build_romfs.
+  SWITCH_TOOLS_SHA: 22756068dd0ed6ff9734c59cb4f99ebd3f62555b
+
+jobs:
+  patch_nro:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Choose the base release
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        INPUT_RELEASE: ${{ inputs.base_release }}
+        INPUT_SHA256: ${{ inputs.base_sha256 }}
+      run: |
+        if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+          release="$INPUT_RELEASE"
+          sha="$INPUT_SHA256"
+        else
+          release="$DEFAULT_RELEASE"
+          sha="$DEFAULT_SHA256"
+        fi
+        [[ "$release" =~ ^[0-9A-Za-z._-]+$ ]] || { echo "Invalid release tag: $release"; exit 1; }
+        [[ -z "$sha" || "$sha" =~ ^[0-9a-f]{64}$ ]] || { echo "Invalid SHA-256: $sha"; exit 1; }
+        echo "BASE_RELEASE=$release" >> "$GITHUB_ENV"
+        echo "BASE_SHA256=$sha" >> "$GITHUB_ENV"
+
+    - name: Build build_romfs
+      run: |
+        git init -q "$RUNNER_TEMP/switch-tools"
+        cd "$RUNNER_TEMP/switch-tools"
+        git fetch -q --depth 1 https://github.com/switchbrew/switch-tools "$SWITCH_TOOLS_SHA"
+        git checkout -q FETCH_HEAD
+        gcc -O2 -o "$RUNNER_TEMP/build_romfs" src/build_romfs.c src/romfs.c src/filepath.c
+
+    - name: Download the base NRO
+      run: |
+        curl -fsSL -o "$RUNNER_TEMP/base.nro" "https://github.com/$BASE_REPOSITORY/releases/download/$BASE_RELEASE/PPSSPP.nro"
+        if [ -n "$BASE_SHA256" ]; then
+          echo "$BASE_SHA256  $RUNNER_TEMP/base.nro" | sha256sum -c -
+        fi
+
+    - name: Replace the translations
+      run: |
+        python3 -I scripts/switch-nro-romfs.py extract "$RUNNER_TEMP/base.nro" "$RUNNER_TEMP/romfs"
+        test -d "$RUNNER_TEMP/romfs/lang"
+        cp assets/lang/*.ini "$RUNNER_TEMP/romfs/lang/"
+        "$RUNNER_TEMP/build_romfs" "$RUNNER_TEMP/romfs" "$RUNNER_TEMP/romfs.bin"
+        mkdir -p dist
+        python3 -I scripts/switch-nro-romfs.py replace "$RUNNER_TEMP/base.nro" "$RUNNER_TEMP/romfs.bin" dist/PPSSPP.nro
+
+    - name: Check the result
+      run: |
+        python3 -I scripts/switch-nro-romfs.py extract dist/PPSSPP.nro "$RUNNER_TEMP/check"
+        diff -r "$RUNNER_TEMP/check" "$RUNNER_TEMP/romfs"
+        size=$(python3 -c "import struct,sys; d=open(sys.argv[1],'rb').read(32); print(struct.unpack_from('<I', d, 0x18)[0])" dist/PPSSPP.nro)
+        cmp -n "$size" dist/PPSSPP.nro "$RUNNER_TEMP/base.nro"
+        {
+          echo "PPSSPP Switch $BASE_RELEASE with translations from $GITHUB_REPOSITORY@$GITHUB_SHA"
+          echo "base=https://github.com/$BASE_REPOSITORY/releases/tag/$BASE_RELEASE"
+          echo "base_sha256=$(sha256sum "$RUNNER_TEMP/base.nro" | cut -d' ' -f1)"
+          echo "switch_tools=$SWITCH_TOOLS_SHA"
+          echo "ppsspp_nro_sha256=$(sha256sum dist/PPSSPP.nro | cut -d' ' -f1)"
+        } > dist/PPSSPP-build.txt
+        cat dist/PPSSPP-build.txt
+
+    - name: Upload
+      uses: actions/upload-artifact@v7
+      with:
+        name: PPSSPP-nx-${{ env.BASE_RELEASE }}-translations
+        path: dist/
