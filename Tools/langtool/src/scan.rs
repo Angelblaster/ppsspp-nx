@@ -239,7 +239,8 @@ pub fn find_missing_keys(source_root: &str, reference: &IniFile, dynamic: bool) 
     }
 
     // Settings page builders, and the category their bare strings use.
-    let table_re = re(r"I18NCat::(\w+)\s*,\s*(?:nullptr\s*,\s*)?&(\w+)\s*\}");
+    // Page table rows can carry more fields after the build function (`&BuildX, nullptr, true }`).
+    let table_re = re(r"I18NCat::(\w+)\s*,\s*(?:nullptr\s*,\s*)?&(\w+)\s*[,}]");
     let link_re = re(r"Link\([^;]*?,\s*I18NCat::(\w+)\s*,\s*&(\w+)\)");
     // BuildDeveloperToolsPage's link lambda, which passes I18NCat::DEVELOPER.
     let dev_link_re = re(r"\blink\(\s*\{[^}]*\}\s*,\s*&(\w+)\)");
