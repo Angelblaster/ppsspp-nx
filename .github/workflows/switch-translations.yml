@@ -10,11 +10,11 @@ on:
       base_release:
         description: 'NaGaa95/ppsspp-nx release whose PPSSPP.nro is patched'
         required: true
-        default: '1.1.3'
+        default: '1.2.0'
       base_sha256:
         description: 'SHA-256 of that PPSSPP.nro (leave empty to skip the check)'
         required: false
-        default: 'da04fe6db3ea29376dfc4526d441f8b0c12607b34c6bb8da0f3868b54d8eded1'
+        default: '22f0fff9219d5539f67cfc4505f6d82518cc7b98df5ebf50877fb939cd102c39'
   push:
     branches:
     - master
@@ -26,8 +26,8 @@ on:
 
 env:
   BASE_REPOSITORY: NaGaa95/ppsspp-nx
-  DEFAULT_RELEASE: '1.1.3'
-  DEFAULT_SHA256: da04fe6db3ea29376dfc4526d441f8b0c12607b34c6bb8da0f3868b54d8eded1
+  DEFAULT_RELEASE: '1.2.0'
+  DEFAULT_SHA256: 22f0fff9219d5539f67cfc4505f6d82518cc7b98df5ebf50877fb939cd102c39
   # switchbrew/switch-tools, for build_romfs.
   SWITCH_TOOLS_SHA: 22756068dd0ed6ff9734c59cb4f99ebd3f62555b
 
