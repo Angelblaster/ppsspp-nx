@@ -148,11 +148,11 @@ void GameSettingsScreen::CreateTabs() {
 	using namespace UI;
 
 	const SystemDeviceType deviceType = (SystemDeviceType)System_GetPropertyInt(SYSPROP_DEVICE_TYPE);
-	const bool showVR = deviceType == DEVICE_TYPE_VR || g_Config.bForceVR;
+	const bool showVR = deviceType == DEVICE_TYPE_VR;
 
 	for (const PageDef &def : pageDefs) {
 #if defined(PPSSPP_SWITCH_SDL_LAUNCHER)
-		if (def.build == &BuildToolsSettings || def.build == &BuildVRSettings) {
+		if ((def.build == &BuildToolsSettings && !g_Config.bShowDeveloperMenu) || def.build == &BuildVRSettings) {
 			continue;
 		}
 #endif

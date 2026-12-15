@@ -27,6 +27,7 @@
 #include "Core/CoreTiming.h"
 #include "Core/ELF/PrxDecrypter.h"
 #include "Core/FileSystems/MetaFileSystem.h"
+#include "Core/HLE/ErrorCodes.h"
 #include "Core/HLE/HLE.h"
 #include "Core/HLE/PopsBoot.h"
 #include "Core/HLE/sceKernelInterrupt.h"
@@ -125,7 +126,8 @@ bool Init() {
 	g_meState->cpu.Init();
 	g_meState->tickBase = CoreTiming::GetTicks(&mipsr4k);
 	PowerOn(g_meState);
-	meIntrEvent = CoreTiming::RegisterEvent("MeIntr", &MeIntrCallback);
+	// The event is registered in KernelInit, like the HLE modules' are: a LoadExec reset unregisters
+	// all events and then runs it again.
 	// Not for POPS, whose code that reaches hardware is all kernel code anyway. A savestate's POPS boot
 	// is known by now; a new one turns it off in KernelInit().
 	Memory::g_kernelModeAnywhere = !PopsBootActive();
@@ -176,8 +178,13 @@ static u32 LoadFirmwareImage() {
 	u8 *dest = Memory::GetTypedPointerWriteRange<u8>(FIRMWARE_IMAGE_ADDRESS, room);
 	const u8 *end = nullptr;
 	const int size = dest ? DecompressKL4E(dest, room, plain.data() + 4, (size_t)plainSize - 4, &end, isKL3E) : -1;
+	if (size == (int)SCE_KERNEL_ERROR_INVALID_SIZE) {
+		// Older firmware's code is bigger: 6.20's decompresses to 586516 bytes, 6.60's to 582036.
+		ERROR_LOG(Log::ME, "%s's code doesn't fit in the %d bytes left for it next to its compressed copy, so no ME firmware. The layout is made for 6.60 and 6.61's image", path, room);
+		return 0;
+	}
 	if (size <= 0 || !end || end + 4 > plain.data() + plainSize || memcmp(end, "KL4E", 4) != 0) {
-		ERROR_LOG(Log::ME, "%s didn't decompress", path);
+		ERROR_LOG(Log::ME, "%s didn't decompress (%08x), so no ME firmware", path, size);
 		return 0;
 	}
 	const u32 compressed = (FIRMWARE_IMAGE_ADDRESS + size + 0x3F) & ~0x3F;
@@ -261,9 +268,14 @@ static u32 CreateSysEventHandler(const char *name) {
 	return addr;
 }
 
+void RegisterEvents() {
+	meIntrEvent = CoreTiming::RegisterEvent("MeIntr", &MeIntrCallback);
+}
+
 void KernelInit() {
 	if (!g_meState)
 		return;
+	RegisterEvents();
 	// The POPS manager boots the ME with its own code (POPS's reboot has no me_wrapper).
 	if (PopsBootActive()) {
 		Memory::g_kernelModeAnywhere = false;

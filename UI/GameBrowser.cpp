@@ -214,10 +214,6 @@ void GameBrowser::LayoutChange(UI::EventParams &e) {
 	refreshPending_ = true;
 }
 
-void GameBrowser::LastClick(UI::EventParams &e) {
-	System_LaunchUrl(LaunchUrlType::BROWSER_URL, lastLink_.c_str());
-}
-
 void GameBrowser::BrowseClick(UI::EventParams &e) {
 	auto mm = GetI18NCategory(I18NCat::MAINMENU);
 	System_BrowseForFolder(token_, mm->T("Choose folder"), path_.GetPath(), [this](std::string_view filename, int) {
@@ -321,7 +317,13 @@ bool GameBrowser::HasSpecialFiles(std::vector<Path> &filenames) {
 	}
 #if PPSSPP_PLATFORM(SWITCH)
 	if (path_.GetPath().ToString() == "!LIBRARY") {
-		filenames = SwitchLibrary::GetGames();
+		filenames.clear();
+		for (const Path &path : SwitchLibrary::GetGames()) {
+			if ((browseFlags_ & BrowseFlags::UMDS_ONLY) && !IsUmdPath(path, File::IsDirectory(path))) {
+				continue;
+			}
+			filenames.push_back(path);
+		}
 		libraryGeneration_ = SwitchLibrary::Generation();
 		return true;
 	}
@@ -707,8 +709,10 @@ void GameBrowser::Refresh() {
 
 	if (!lastText_.empty()) {
 		Add(new Spacer());
-		Choice *lastChoice = Add(new Choice(lastText_, ImageID("I_LINK_OUT"), new UI::LinearLayoutParams(UI::WRAP_CONTENT, UI::WRAP_CONTENT)));
-		lastChoice->OnClick.Handle(this, &GameBrowser::LastClick);
+		Choice *lastChoice = Add(new Choice(lastText_, ImageID("I_LINK_OUT"), new UI::LinearLayoutParams(UI::WRAP_CONTENT, UI::WRAP_CONTENT, Margins(0, 0, 0, 12))));
+		lastChoice->OnClick.Add([lastLink = lastLink_](UI::EventParams &) {
+			System_LaunchUrl(LaunchUrlType::BROWSER_URL, lastLink.c_str());
+		});
 		lastChoice->SetRoundCorners(RoundCorners::All);
 		lastChoice->SetHighlighted(true);
 	}

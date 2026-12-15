@@ -51,6 +51,8 @@ protected:
 	virtual UI::Size PopupWidth() const { return 550; }
 	virtual bool ShowButtons() const { return true; }
 	virtual bool CanComplete(DialogResult result) { return true; }
+	// Whether Enter presses the default button wherever focus is. If not, Enter only clicks the focused view.
+	virtual bool EnterTriggersDefault() const { return true; }
 	virtual void OnCompleted(DialogResult result) {}
 	std::string_view Title() { return title_; }
 
@@ -172,6 +174,9 @@ public:
 
 	Event OnChange;
 
+protected:
+	bool EnterTriggersDefault() const override { return false; }
+
 private:
 	void OnDecrease(EventParams &params);
 	void OnIncrease(EventParams &params);
@@ -207,6 +212,9 @@ public:
 	const char *tag() const override { return "SliderFloatPopup"; }
 
 	Event OnChange;
+
+protected:
+	bool EnterTriggersDefault() const override { return false; }
 
 private:
 	void OnIncrease(EventParams &params);
@@ -319,6 +327,8 @@ public:
 		I18NCat category, ScreenManager *screenManager, UI::LayoutParams *layoutParams = nullptr);
 
 	void Update() override;
+	bool CanStep() const override { return choices_ && !preOpenCallback_ && numChoices_ - (int)hidden_.size() > 1; }
+	void Step(int direction) override;
 
 	void HideChoice(int c) {
 		hidden_.insert(c);
@@ -409,6 +419,8 @@ public:
 	~PopupMultiChoiceDynamic() {
 		FreeChoices();
 	}
+	// These can be long lists, of files for example.
+	bool CanStep() const override { return false; }
 
 	// Gets the choices again each time the popup opens, for lists that can change meanwhile (like files).
 	void SetChoicesProvider(std::function<std::vector<std::string>()> provider) {
@@ -505,6 +517,9 @@ public:
 
 protected:
 	std::string ValueText(bool *shadow) const override;
+	bool CanStep() const override { return true; }
+	void Step(int direction) override;
+	int NumSteps() const override;
 
 private:
 	void HandleClick(EventParams &e);
@@ -546,6 +561,9 @@ public:
 
 protected:
 	std::string ValueText(bool *shadow) const override;
+	bool CanStep() const override { return true; }
+	void Step(int direction) override;
+	int NumSteps() const override;
 
 private:
 	void HandleClick(EventParams &e);

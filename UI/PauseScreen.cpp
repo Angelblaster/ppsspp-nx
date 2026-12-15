@@ -27,9 +27,6 @@
 #include "Common/UI/Notice.h"
 #include "Common/UI/ScreenManager.h"
 #include "Common/GPU/thin3d.h"
-#if PPSSPP_PLATFORM(SWITCH)
-#include "Common/GPU/Vulkan/SwitchLSFG.h"
-#endif
 
 #include "Common/Data/Text/I18n.h"
 #include "Common/Data/Text/Parsers.h"
@@ -43,13 +40,13 @@
 #include "Core/Reporting.h"
 #include "Core/Dialog/PSPSaveDialog.h"
 #include "Core/SaveState.h"
+#include "Core/Screenshot.h"
 #include "Core/System.h"
 #include "Core/Core.h"
 #include "Core/Config.h"
 #include "Core/RetroAchievements.h"
 #include "Core/ELF/ParamSFO.h"
 #include "Core/HLE/sceDisplay.h"
-#include "Core/HW/Display.h"
 #include "Core/HLE/sceKernelModule.h"
 #include "Core/HLE/sceUmd.h"
 #include "Core/HLE/sceNet.h"
@@ -64,11 +61,6 @@
 #include "UI/DevScreens.h"
 #include "UI/EmuScreen.h"
 #include "UI/PauseScreen.h"
-#if defined(PPSSPP_SWITCH_SDL_LAUNCHER)
-#include "SDL/SwitchGameShare.h"
-#include "UI/SwitchUIStyle.h"
-#include "Common/SwitchUIColors.h"
-#endif
 #include "UI/LoadStateConfirmScreen.h"
 #include "UI/GameSettingsScreen.h"
 #include "UI/ReportScreen.h"
@@ -262,8 +254,6 @@ public:
 	UI::Event OnStateLoaded;
 	UI::Event OnStateSaved;
 	UI::Event OnScreenshotClicked;
-	UI::Event OnDeleteRequested;
-	UI::View *StateFocus() const { return loadStateButton_ ? loadStateButton_ : saveStateButton_; }
 	UI::Event OnSelected;
 	UI::Event OnLoadRequested;
 
@@ -290,16 +280,12 @@ SaveSlotView::SaveSlotView(std::string_view saveStatePrefix, int slot, UI::Layou
 	Add(new Spacer(5));
 
 	// TEMP HACK: use some other view, like a Choice, themed differently to enable keyboard access to selection.
-#if defined(PPSSPP_SWITCH_SDL_LAUNCHER)
-	auto *numberView = Add(new TextView(number, new LinearLayoutParams(40.0f, WRAP_CONTENT, 0.0f, Gravity::G_VCENTER)));
-#else
-	auto *numberView = Add(new ClickableTextView(number, new LinearLayoutParams(40.0f, WRAP_CONTENT, 0.0f, Gravity::G_VCENTER)));
+	ClickableTextView *numberView = Add(new ClickableTextView(number, new LinearLayoutParams(40.0f, WRAP_CONTENT, 0.0f, Gravity::G_VCENTER)));
+	numberView->SetBig(true);
 	numberView->OnClick.Add([this](UI::EventParams &e) {
 		e.v = this;
 		OnSelected.Trigger(e);
 	});
-#endif
-	numberView->SetBig(true);
 
 	AsyncImageFileView *fv = Add(new AsyncImageFileView(screenshotFilename_, IS_DEFAULT, new UI::LayoutParams(82 * 2, 47 * 2)));
 
@@ -319,14 +305,10 @@ SaveSlotView::SaveSlotView(std::string_view saveStatePrefix, int slot, UI::Layou
 	saveStateButton_ = buttons->Add(new Button(pa->T("Save State"), new LinearLayoutParams(0.0, Gravity::G_VCENTER)));
 	saveStateButton_->OnClick.Handle(this, &SaveSlotView::OnSaveState);
 	saveStateButton_->SetRoundCorners();
-#if defined(PPSSPP_SWITCH_SDL_LAUNCHER)
-	fv->SetCanBeFocused(false);
-#else
 	fv->OnClick.Add([this](UI::EventParams &e) {
 		e.v = this;
 		OnScreenshotClicked.Trigger(e);
 	});
-#endif
 
 	// A save to this slot is still being written (slow storage, a save asked for just before the menu
 	// opened). The screen is rebuilt when it finishes, on UIMessage::SAVESTATE_SLOT_SAVED.
@@ -342,15 +324,6 @@ SaveSlotView::SaveSlotView(std::string_view saveStatePrefix, int slot, UI::Layou
 			loadStateButton_->SetEnabled(!savePending);
 		}
 
-#if defined(PPSSPP_SWITCH_SDL_LAUNCHER)
-		auto *remove = buttons->Add(
-			SwitchUI::DeleteButton(GetI18NCategory(I18NCat::DIALOG)->T("Delete"), new LinearLayoutParams(0.0, Gravity::G_VCENTER)));
-		remove->SetRoundCorners();
-		remove->OnClick.Add([this](UI::EventParams &e) {
-			e.v = this;
-			OnDeleteRequested.Trigger(e);
-		});
-#endif
 		std::string nameStr = SaveState::GetSlotCustomName(saveStatePrefix_, slot_);
 
 		if (!nameStr.empty()) {
@@ -380,18 +353,10 @@ SaveSlotView::SaveSlotView(std::string_view saveStatePrefix, int slot, UI::Layou
 }
 
 void SaveSlotView::Draw(UIContext &dc) {
-#if defined(PPSSPP_SWITCH_SDL_LAUNCHER)
-	const Bounds bounds = GetBounds().Expand(3);
-	dc.Draw()->DrawRoundRect(bounds, 10, g_Config.iCurrentStateSlot == slot_ ? SwitchUI::FOCUS : SwitchUI::PANEL);
-	if (g_Config.iCurrentStateSlot == slot_) {
-		dc.FillRect(UI::Drawable(SwitchUI::ACCENT), Bounds(bounds.x, bounds.y + 12, 3, bounds.h - 24));
-	}
-#else
 	if (g_Config.iCurrentStateSlot == slot_) {
 		dc.FillRoundRect(UI::Drawable(0x70000000), GetBounds(), dc.GetTheme().choiceRoundRadius);
 		dc.FillRoundRect(UI::Drawable(0x70FFFFFF), GetBounds(), dc.GetTheme().choiceRoundRadius);
 	}
-#endif
 	UI::LinearLayout::Draw(dc);
 }
 
@@ -503,23 +468,6 @@ void GamePauseScreen::CreateSavestateControls(UI::LinearLayout *leftColumnItems,
 	for (int i = 0; i < g_Config.iSaveStateSlotCount; i++) {
 		SaveSlotView *slot = leftColumnItems->Add(new SaveSlotView(saveStatePrefix_, i, new LinearLayoutParams(FILL_PARENT, WRAP_CONTENT, Gravity::G_HCENTER, Margins(0))));
 		slot->SetPadding(Margins(6));
-#if defined(PPSSPP_SWITCH_SDL_LAUNCHER)
-		if (i == std::clamp(g_Config.iCurrentStateSlot, 0, g_Config.iSaveStateSlotCount - 1)) {
-			root_->SetDefaultFocusView(slot->StateFocus());
-		}
-		slot->OnDeleteRequested.Add([this](UI::EventParams &e) {
-			const int index = static_cast<SaveSlotView *>(e.v)->GetSlot();
-			auto di = GetI18NCategory(I18NCat::DIALOG);
-			screenManager()->push(new MessagePopupScreen(di->T("Delete"), di->T("DeleteConfirmSaveState"), di->T("Delete"), di->T("Cancel"),
-														 [this, index](bool yes) {
-															 if (yes) {
-																 g_Config.iCurrentStateSlot = index;
-																 SaveState::DeleteSlot(saveStatePrefix_, index);
-																 RecreateViews();
-															 }
-														 }));
-		});
-#endif
 		slot->OnStateLoaded.Handle(this, &GamePauseScreen::OnState);
 		slot->OnStateSaved.Handle(this, &GamePauseScreen::OnState);
 		slot->OnLoadRequested.Add([this](UI::EventParams &e) {
@@ -560,22 +508,14 @@ void GamePauseScreen::CreateSavestateControls(UI::LinearLayout *leftColumnItems,
 
 	LinearLayout *buttonRow = new LinearLayout(ORIENT_HORIZONTAL, new LinearLayoutParams(Margins(0, 0, 0, 0)));
 	if (g_Config.bEnableStateUndo && !Achievements::HardcoreModeActive() && NetworkAllowSaveState()) {
-#if defined(PPSSPP_SWITCH_SDL_LAUNCHER)
-		UI::Button *saveUndoButton = buttonRow->Add(SwitchUI::UndoButton(pa->T("Undo last save")));
-#else
-		UI::Button *saveUndoButton = buttonRow->Add(new Button(pa->T("Undo last save"), ImageID("I_CHEVRON_LEFT"), new LinearLayoutParams(WRAP_CONTENT, ITEM_HEIGHT)));
-#endif
+		UI::Button *saveUndoButton = buttonRow->Add(new Button(pa->T("Undo last save"), ImageID("I_NAVIGATE_BACK"), new LinearLayoutParams(WRAP_CONTENT, ITEM_HEIGHT)));
 		saveUndoButton->SetEnabled(SaveState::HasUndoLastSave(saveStatePrefix_));
 		saveUndoButton->OnClick.Add([this](UI::EventParams &e) {
 			SaveState::UndoLastSave(saveStatePrefix_);
 			RecreateViews();
 		});
 
-#if defined(PPSSPP_SWITCH_SDL_LAUNCHER)
-		UI::Button *loadUndoButton = buttonRow->Add(SwitchUI::UndoButton(pa->T("Undo last load")));
-#else
 		UI::Button *loadUndoButton = buttonRow->Add(new Button(pa->T("Undo last load"), ImageID("I_NAVIGATE_BACK"), new LinearLayoutParams(WRAP_CONTENT, ITEM_HEIGHT)));
-#endif
 		loadUndoButton->SetEnabled(SaveState::HasUndoLoad(saveStatePrefix_));
 		loadUndoButton->OnClick.Add([this](UI::EventParams &e) {
 			CloseAfterStateLoad([this](SaveState::Callback callback) {
@@ -602,10 +542,8 @@ void GamePauseScreen::CreateSavestateControls(UI::LinearLayout *leftColumnItems,
 	}
 }
 
+#if !defined(PPSSPP_SWITCH_SDL_LAUNCHER)  // SwitchPauseScreen.cpp has the Switch's pages.
 UI::Margins GamePauseScreen::RootMargins() const {
-#if defined(PPSSPP_SWITCH_SDL_LAUNCHER)
-	return UI::Margins(26, 4, 26, 8);
-#endif
 	if (System_GetPropertyInt(SYSPROP_DEVICE_TYPE) == DEVICE_TYPE_MOBILE && GetDeviceOrientation() == DeviceOrientation::Landscape) {
 		// Add some top margin on mobile so it isn't too close to the status bar, as we place buttons
 		// very close to the top of the screen.
@@ -618,11 +556,7 @@ UI::Margins GamePauseScreen::RootMargins() const {
 void GamePauseScreen::CreateViews() {
 	using namespace UI;
 
-#if defined(PPSSPP_SWITCH_SDL_LAUNCHER)
-	const bool portrait = false;
-#else
 	const bool portrait = GetDeviceOrientation() == DeviceOrientation::Portrait;
-#endif
 
 	Margins scrollMargins(12, 12, 12, 0);
 	Margins actionMenuMargins(0, 12, 15, 0);
@@ -633,19 +567,7 @@ void GamePauseScreen::CreateViews() {
 	auto di = GetI18NCategory(I18NCat::DIALOG);
 	auto co = GetI18NCategory(I18NCat::CONTROLS);
 
-#if defined(PPSSPP_SWITCH_SDL_LAUNCHER)
-	auto *frame = new LinearLayout(ORIENT_VERTICAL);
-	frame->SetSpacing(12);
-	root_ = frame;
-	const auto info = g_gameInfoCache->GetInfo(nullptr, gamePath_, GameInfoFlags::PARAM_SFO);
-	frame->Add(SwitchUI::Header(gamePath_, info->GetTitle(), GPUBackendToString((GPUBackend)g_Config.iGPUBackend), true,
-								[this] { screenManager()->push(new GameScreen(gamePath_, true)); }));
-	auto *layoutRoot = frame->Add(new LinearLayout(ORIENT_HORIZONTAL, new LinearLayoutParams(FILL_PARENT, FILL_PARENT, 1.0f)));
-	layoutRoot->SetSpacing(20);
-#else
 	root_ = new LinearLayout(portrait ? ORIENT_VERTICAL : ORIENT_HORIZONTAL);
-	auto *layoutRoot = root_;
-#endif
 
 	if (portrait) {
 		((LinearLayout *)root_)->SetSpacing(0);
@@ -661,8 +583,14 @@ void GamePauseScreen::CreateViews() {
 		} else {
 			title = g_paramSFO.GetValueString("TITLE");
 		}
+
+		if (title.empty()) {
+			// Fall back to filename (this happens for plain elfs for example).
+			title = gamePath_.GetFilename();
+		}
+
 		TopBar *topBar = new TopBar(*screenManager()->getUIContext(), TopBarFlags::ContextMenuButton, title, new LinearLayoutParams(FILL_PARENT, WRAP_CONTENT, Margins(12, 12, 12, 0)));
-		layoutRoot->Add(topBar);
+		root_->Add(topBar);
 
 		topBar->OnContextMenuClick.Add([this, portrait](UI::EventParams &e) {
 			UI::View *srcView = e.v;
@@ -671,9 +599,7 @@ void GamePauseScreen::CreateViews() {
 	}
 
 	ViewGroup *saveScrollContainer = new LinearLayout(ORIENT_VERTICAL, new LinearLayoutParams(1.0f, scrollMargins));
-#if !defined(PPSSPP_SWITCH_SDL_LAUNCHER)
-	layoutRoot->Add(saveScrollContainer);
-#endif
+	root_->Add(saveScrollContainer);
 
 	ScrollView *saveStateScroll = saveScrollContainer->Add(new ScrollView(ORIENT_VERTICAL, new LinearLayoutParams(FILL_PARENT, FILL_PARENT, 1.0f)));
 	saveStateScroll->SetShadows(false);
@@ -689,8 +615,10 @@ void GamePauseScreen::CreateViews() {
 		char buf[256];
 		size_t sz = Achievements::GetRichPresenceMessage(buf, sizeof(buf));
 		if (sz != (size_t)-1) {
+			saveDataScrollItems->Add(new Spacer(12.0f));
 			saveDataScrollItems->Add(new TextView(std::string_view(buf, sz), FLAG_WRAP_TEXT, true, new UI::LinearLayoutParams(Margins(5, 5))));
 		}
+		saveDataScrollItems->Add(new Spacer(12.0f));
 	}
 
 	if (IsNetworkConnected()) {
@@ -756,11 +684,9 @@ void GamePauseScreen::CreateViews() {
 		if (PSP_CoreParameter().compat.flags().SaveStatesNotRecommended) {
 			LinearLayout *horiz = saveDataScrollItems->Add(new LinearLayout(ORIENT_HORIZONTAL, new LinearLayoutParams(FILL_PARENT, WRAP_CONTENT)));
 			horiz->Add(new NoticeView(NoticeLevel::WARN, pa->T("Using save states is not recommended in this game"), "", new LinearLayoutParams(1.0f)))->SetRoundCorners();
-#if !PPSSPP_PLATFORM(SWITCH)
 			horiz->Add(new Choice(di->T("More info"), ImageID("I_LINK_OUT_QUESTION"), new LinearLayoutParams(WRAP_CONTENT, WRAP_CONTENT)))->OnClick.Add([](UI::EventParams &e) {
 				System_LaunchUrl(LaunchUrlType::BROWSER_URL, "https://www.ppsspp.org/docs/troubleshooting/save-state-time-warps/");
 			});
-#endif
 			horiz->SetRoundCorners();
 		}
 		LinearLayout *extraRow = nullptr;
@@ -806,27 +732,16 @@ void GamePauseScreen::CreateViews() {
 		buttonColumn = new LinearLayout(ORIENT_VERTICAL, new LinearLayoutParams(FILL_PARENT, WRAP_CONTENT));
 
 		middleColumn = new LinearLayout(ORIENT_HORIZONTAL, new LinearLayoutParams(FILL_PARENT, ITEM_HEIGHT, Margins(10, 10, 10, 10)));
-#if !defined(PPSSPP_SWITCH_SDL_LAUNCHER)
-		layoutRoot->Add(middleColumn);
-#endif
-		layoutRoot->Add(buttonColumn);
+		root_->Add(middleColumn);
+		root_->Add(buttonColumn);
 	} else {
 		middleColumn = new LinearLayout(ORIENT_VERTICAL, new LinearLayoutParams(ITEM_HEIGHT, FILL_PARENT, Margins(0, 10, 0, 15)));
-#if !defined(PPSSPP_SWITCH_SDL_LAUNCHER)
-		layoutRoot->Add(middleColumn);
-#endif
+		root_->Add(middleColumn);
 
 		ViewGroup *buttonColumnScroll = new ScrollView(ORIENT_VERTICAL, new LinearLayoutParams(320, FILL_PARENT, actionMenuMargins));
 		buttonColumn = new LinearLayout(ORIENT_VERTICAL, new LinearLayoutParams(WRAP_CONTENT, WRAP_CONTENT));
 		buttonColumnScroll->Add(buttonColumn);
-		layoutRoot->Add(buttonColumnScroll);
-#if defined(PPSSPP_SWITCH_SDL_LAUNCHER)
-		layoutRoot->Add(saveScrollContainer);
-		saveScrollContainer->SetBG(Drawable(SwitchUI::PANEL));
-		static_cast<LinearLayout *>(saveScrollContainer)->SetPadding(Margins(14));
-		delete middleColumn;
-		middleColumn = nullptr;
-#endif
+		root_->Add(buttonColumnScroll);
 	}
 
 	ChoiceGroupList *rightColumnItems = new ChoiceGroupList();
@@ -855,15 +770,8 @@ void GamePauseScreen::CreateViews() {
 	}
 
 	if (!portrait) {
-#if defined(PPSSPP_SWITCH_SDL_LAUNCHER)
-		Choice *continueChoice = topGroup->Add(new Choice(pa->T("Resume"), ImageID("I_PLAY")));
-		if (!root_->GetDefaultFocusView()) {
-			root_->SetDefaultFocusView(continueChoice);
-		}
-#else
 		Choice *continueChoice = topGroup->Add(new Choice(pa->T("Continue"), ImageID("I_PLAY")));
 		root_->SetDefaultFocusView(continueChoice);
-#endif
 		continueChoice->OnClick.Handle<UIScreen>(this, &UIScreen::OnBack);
 	}
 
@@ -887,26 +795,6 @@ void GamePauseScreen::CreateViews() {
 		createGameConfig->SetEnabled(!bootPending_);
 	}
 
-#if PPSSPP_PLATFORM(SWITCH)
-	if (g_Config.bSwitchFrameGeneration &&
-		(g_Config.iGPUBackend == (int)GPUBackend::VULKAN || g_Config.iGPUBackend == (int)GPUBackend::DEKO3D)) {
-		frameGenerationEnabled_ = SwitchLSFG_IsEnabled();
-		CheckBox *frameGeneration = rightColumnItems->Add(new CheckBox(&frameGenerationEnabled_, gr->T("Frame Generation")));
-		frameGeneration->SetEnabledFunc([this] {
-			float fps = 0.0f;
-			__DisplayGetFPS(nullptr, &fps, nullptr);
-			return !bootPending_ && SwitchLSFG_IsPrepared() && SwitchLSFG_IsAvailable() && SwitchLSFG_DoublesSourceRate(fps);
-		});
-		frameGeneration->OnClick.Add([this](UI::EventParams &) {
-			float fps = 0.0f;
-			__DisplayGetFPS(nullptr, &fps, nullptr);
-			if (!SwitchLSFG_RequestEnabled(frameGenerationEnabled_, fps)) {
-				frameGenerationEnabled_ = false;
-			}
-		});
-	}
-#endif
-
 	if (g_Config.bAchievementsEnable && Achievements::HasAchievementsOrLeaderboards()) {
 		mainGroup->Add(new Choice(ac->T("Achievements"), ImageID("I_ACHIEVEMENT")))->OnClick.Add([this](UI::EventParams &e) {
 			screenManager()->push(new RetroAchievementsListScreen(gamePath_));
@@ -917,7 +805,7 @@ void GamePauseScreen::CreateViews() {
 		screenManager()->push(new DisplayLayoutScreen(gamePath_));
 	});
 	// The same condition as for the VR settings tab.
-	if (System_GetPropertyInt(SYSPROP_DEVICE_TYPE) == DEVICE_TYPE_VR || g_Config.bForceVR) {
+	if (System_GetPropertyInt(SYSPROP_DEVICE_TYPE) == DEVICE_TYPE_VR) {
 		auto ms = GetI18NCategory(I18NCat::MAINSETTINGS);
 		mainGroup->Add(new Choice(ms->T("VR"), ImageID("I_VR")))->OnClick.Add([this](UI::EventParams &) {
 			GameSettingsScreen *settings = new GameSettingsScreen(gamePath_);
@@ -942,27 +830,12 @@ void GamePauseScreen::CreateViews() {
 	if (!portrait) {
 		AddExtraOptions(mainGroup);
 	}
-#if defined(PPSSPP_SWITCH_SDL_LAUNCHER)
-	CheckBox *playBehind = mainGroup->Add(new CheckBox(&g_Config.bRunBehindPauseMenu, "Run game behind menu"));
-	playBehind->SetEnabledFunc([this] { return !MustRunBehind(); });
-	if (SwitchGameShare::Active()) {
-		// GameShare: the other console plays alone, or with this console
-		static bool gameShareGuestOnly;
-		gameShareGuestOnly = SwitchGameShare::GuestOnly();
-		CheckBox *guestOnly = mainGroup->Add(new CheckBox(&gameShareGuestOnly, "GameShare: other console plays alone"));
-		guestOnly->OnClick.Add([](UI::EventParams &) { SwitchGameShare::SetGuestOnly(gameShareGuestOnly); });
-	}
-#endif
 	Choice *exit;
 	if (g_Config.bPauseMenuExitsEmulator) {
 		auto di = GetI18NCategory(I18NCat::DIALOG);
 		exit = new Choice(di->T("Exit"), ImageID("I_EXIT"));
 	} else {
-#if defined(PPSSPP_SWITCH_SDL_LAUNCHER)
-		exit = new Choice(pa->T("Exit to launcher"), ImageID("I_EXIT"));
-#else
 		exit = new Choice(pa->T("Exit to menu"), ImageID("I_EXIT"));
-#endif
 	}
 	exit->SetRoundCorners();
 
@@ -1015,12 +888,8 @@ void GamePauseScreen::CreateViews() {
 	} else {
 		playButton_ = nullptr;
 	}
-#if defined(PPSSPP_SWITCH_SDL_LAUNCHER)
-	SwitchUI::CompactMenu(rightColumnItems);
-	frame->Add(SwitchUI::Footer(true));
-#endif
-
 }
+#endif
 
 void GamePauseScreen::ShowContextMenu(UI::View *menuButton, bool portrait) {
 	using namespace UI;
@@ -1031,12 +900,18 @@ void GamePauseScreen::ShowContextMenu(UI::View *menuButton, bool portrait) {
 				FinishNextFrame(DR_BACK);  // resume
 			});
 		});
-#if !defined(PPSSPP_SWITCH_SDL_LAUNCHER)
+		auto pa = GetI18NCategory(I18NCat::PAUSE);
+		Choice *screenshot = parent->Add(new Choice(pa->T("Take screenshot"), ImageID("I_DISPLAY")));
+		screenshot->OnClick.Add([](UI::EventParams &e) {
+			// The game's image, not the menu covering it.
+			TakeUserScreenshot(true);
+		});
+		// The game image can't be read back while paused with skip buffer effects on.
+		screenshot->SetEnabled(!g_Config.bSkipBufferEffects);
 		auto dev = GetI18NCategory(I18NCat::DEVELOPER);
 		parent->Add(new Choice(dev->T("DevMenu"), ImageID("I_DEBUGGER")))->OnClick.Add([this](UI::EventParams &e) {
 			screenManager()->push(new DevMenuScreen(gamePath_, I18NCat::DEVELOPER));
 		});
-#endif
 		if (portrait) {
 			AddExtraOptions(parent);
 		}

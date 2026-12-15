@@ -164,6 +164,8 @@ static void BuildGeneralPage(SettingsPage *page) {
 	page->Setting(&g_Config.bEnableFPUExceptionTraps);
 	// Experimental, so not translated yet.
 	page->Setting(&g_Config.bEmulateMediaEngine);
+	// Takes effect the next time a game starts.
+	page->Setting(&g_Config.bSASMixingThread);
 
 	page->Choice("JIT debug tools").OpensScreen().OnClick([host](UI::EventParams &e) {
 		OnJitDebugTools(host);
@@ -543,12 +545,6 @@ static void BuildGraphicsPage(SettingsPage *page) {
 		page->Setting(&g_Config.bUberShaderVertex);
 	}
 
-	// Experimental, allow some VR features without OpenXR
-	if (GetGPUBackend() == GPUBackend::OPENGL) {
-		page->Header({ I18NCat::VR, "Virtual reality" });
-		page->Setting(&g_Config.bForceVR);
-	}
-
 	// Experimental, will move to main graphics settings later.
 	bool multiViewSupported = draw->GetDeviceCaps().multiViewSupported;
 
@@ -634,8 +630,8 @@ void BuildDeveloperToolsPage(SettingsPage *page) {
 	};
 
 	link({ I18NCat::MAINSETTINGS, "General" }, &BuildGeneralPage);
-	link({ I18NCat::DEVELOPER, "Texture Replacement" }, &BuildTextureReplacementPage);
 	link({ I18NCat::MAINSETTINGS, "Graphics" }, &BuildGraphicsPage);
+	link({ I18NCat::DEVELOPER, "Texture Replacement" }, &BuildTextureReplacementPage);
 	link({ I18NCat::MAINSETTINGS, "Networking" }, &BuildNetworkPage);
 	link({ I18NCat::MAINSETTINGS, "Audio" }, &BuildAudioPage);
 	link({ I18NCat::DEVELOPER, "Tests" }, &BuildTestsPage);

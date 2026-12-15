@@ -438,7 +438,7 @@ static bool CPU_Init(FileLoader *fileLoader, IdentifiedFileType type, std::strin
 			if (fs) {
 				std::shared_ptr<BlockDevice> bd = fs->GetBlockDevice();
 				if (bd) {
-					DumpBlockDeviceAsync(bd, path, title);
+					DumpBlockDeviceAsync(bd, fileLoader->GetPath(), path, title);
 				}
 			}
 		} else if (type == IdentifiedFileType::PSP_DISC_DIRECTORY) {
@@ -458,6 +458,15 @@ static bool CPU_Init(FileLoader *fileLoader, IdentifiedFileType type, std::strin
 		// ERROR_LOG(Log::Loader, "PBP directory resolution failed.");
 	{
 		const bool hasSFO = LoadParamSFOFromPBP(fileLoader);
+		if (hasSFO && g_paramSFO.GetValueString("DISC_ID") == "MSTKUPDATE") {
+			// A firmware updater only runs far enough to crash: its VSH libraries want memory partitions
+			// a game boot doesn't set up. The game list offers to install it instead (InstallUpdateScreen),
+			// but it can also be started from a shortcut, "Open with" or the game's info screen.
+			ERROR_LOG(Log::Loader, "Not booting a firmware updater");
+			auto er = GetI18NCategory(I18NCat::ERRORS);
+			*errorString = er->T("FirmwareUpdaterBoot", "This is a PSP system update. It can't be run, but its firmware can be installed: open it from the game list, or use Settings > System > PSP firmware (XMB).");
+			return false;
+		}
 		if (hasSFO) {
 			InitMemorySizeForGame();
 		}
@@ -511,6 +520,8 @@ static bool CPU_Init(FileLoader *fileLoader, IdentifiedFileType type, std::strin
 			auto er = GetI18NCategory(I18NCat::ERRORS);
 #if PPSSPP_PLATFORM(UWP)
 			*errorString = er->T("PS1NotSupportedXbox", "PS1 games can't run on Xbox yet.");
+#elif defined(__SWITCH2__)
+			*errorString = er->T("PS1NotSupportedSwitch2", "PS1 games aren't supported on Nintendo Switch 2 yet (kaiHEN doesn't support the memory mirroring required by the Media Engine).");
 #else
 			*errorString = er->T("PS1NotSupported32Bit", "PS1 games need a 64-bit version of PPSSPP, and this one is 32-bit.");
 #endif
@@ -717,7 +728,7 @@ static bool CPU_Init(FileLoader *fileLoader, IdentifiedFileType type, std::strin
 		}
 		break;
 	case IdentifiedFileType::PPSSPP_SAVESTATE:
-		// Headless loads the state itself, as with --state.
+		// The frontend loads the state itself once booted, see bootFromState.
 		if (!Load_PSP_StateBoot(errorString)) {
 			return false;
 		}

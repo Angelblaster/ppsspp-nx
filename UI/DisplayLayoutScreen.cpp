@@ -49,6 +49,12 @@
 #include "GPU/Common/FramebufferManagerCommon.h"
 #include "GPU/Common/Overlay.h"
 #include "GPU/Common/PresentationCommon.h"
+#if PPSSPP_PLATFORM(SWITCH)
+#include "UI/SwitchLibraryScreen.h"
+#endif
+#if defined(PPSSPP_SWITCH_SDL_LAUNCHER)
+#include "UI/SwitchQuickMenu.h"
+#endif
 
 static const int leftColumnWidth = 200;
 static const float orgRatio = 1.764706f;  // 480.0 / 272.0
@@ -236,17 +242,28 @@ void DisplayLayoutScreen::CreateViews() {
 	// impossible.
 	root_->SetExclusiveTouch(true);
 
+#if !defined(PPSSPP_SWITCH_SDL_LAUNCHER)
 	// Add indicator of the current mode we're editing. Not sure why these strings are in Controls.
 	root_->Add(new TextView(portrait ? co->T("Portrait") : co->T("Landscape"), new AnchorLayoutParams(portrait ? 10.0f : NONE, 10.0f, NONE, NONE)))->SetSmall(true);
+#endif
 
 	DisplayLayoutConfig &config = g_Config.GetDisplayLayoutConfig(GetDeviceOrientation());
 	bool internalPortrait = config.iInternalScreenRotation == ROTATION_LOCKED_VERTICAL || config.iInternalScreenRotation == ROTATION_LOCKED_VERTICAL180;
 
+#if defined(PPSSPP_SWITCH_SDL_LAUNCHER)
+	const SwitchUI::OverlayPage page = SwitchUI::CreateOverlayPage(this, root_, gr->T("Display layout & effects"));
+	View *back = page.back;
+	ChoiceGroupList *leftColumn = page.list, *rightColumn = page.list;
+	LinearLayout *bottomControls = root_->Add(new LinearLayout(ORIENT_HORIZONTAL, new AnchorLayoutParams(WRAP_CONTENT, WRAP_CONTENT, NONE, NONE, SwitchUI::PAGE_MARGIN, 82.0f)));
+	bottomControls->SetBG(Drawable(SwitchUI::TILE));
+	bottomControls->View::SetRoundCorners(RoundCorners::All);
+#else
 	ChoiceGroupList *leftColumn = nullptr;
 	if (!portrait) {
 		ScrollView *leftScrollView = new ScrollView(ORIENT_VERTICAL, new AnchorLayoutParams(420.0f, FILL_PARENT, 0.f, 0.f, NONE, 0.f));
 		leftColumn = new ChoiceGroupList();
 		leftColumn->SetSpacing(12.0f);
+		leftColumn->SetRoundCorners();
 		leftScrollView->Add(leftColumn);
 		leftScrollView->SetClickableBackground(true);
 		root_->Add(leftScrollView);
@@ -254,6 +271,7 @@ void DisplayLayoutScreen::CreateViews() {
 
 	ScrollView *rightScrollView = new ScrollView(ORIENT_VERTICAL, new AnchorLayoutParams(300.0f, FILL_PARENT, NONE, 0.f, 0.f, 0.f));
 	ChoiceGroupList *rightColumn = new ChoiceGroupList();
+	rightColumn->SetRoundCorners();
 	rightScrollView->Add(rightColumn);
 	rightScrollView->SetClickableBackground(true);
 	rightScrollView->SetRoundCorners();
@@ -266,6 +284,8 @@ void DisplayLayoutScreen::CreateViews() {
 	if (portrait) {
 		bottomControls = new LinearLayout(ORIENT_HORIZONTAL);
 		rightColumn->Add(bottomControls);
+
+		// Combine the two columns - by setting them equal, views for both will be added to the same one.
 		leftColumn = rightColumn;
 	} else {
 		bottomControls = new LinearLayout(ORIENT_HORIZONTAL, new AnchorLayoutParams(NONE, NONE, NONE, 10.0f));
@@ -276,6 +296,7 @@ void DisplayLayoutScreen::CreateViews() {
 	Drawable backgroundWithAlpha(GetBackgroundColorWithAlpha(*screenManager()->getUIContext()));
 	leftColumn->SetBG(backgroundWithAlpha);
 	rightColumn->SetBG(backgroundWithAlpha);
+#endif
 
 	if (!IsVREnabled()) {
 		ChoiceGroup *scaleGroup = rightColumn->Add(new ChoiceGroup());
@@ -295,6 +316,16 @@ void DisplayLayoutScreen::CreateViews() {
 		aspectRatio->SetLiveUpdate(true);
 
 		scaleGroup->Add(new CheckBox(&config.bDisplayIntegerScale, gr->T("Integer scale factor")));
+
+#if defined(PPSSPP_SWITCH_SDL_LAUNCHER)
+		// Resizing needs the touch screen, which can't be used in the dock.
+		PopupSliderChoiceFloat *scale = scaleGroup->Add(new PopupSliderChoiceFloat(&config.fDisplayScale, 0.2f, 2.0f, 1.0f, SwitchUI::Text("Display scale"), 0.05f, screenManager()));
+		scale->SetEnabledFunc([&config]() {
+			return !config.bDisplayStretch && !config.bDisplayIntegerScale;
+		});
+		scale->SetHasDropShadow(false);
+		scale->SetLiveUpdate(true);
+#endif
 
 		bool supportsInsets = false;
 #if PPSSPP_PLATFORM(ANDROID)
@@ -330,14 +361,15 @@ void DisplayLayoutScreen::CreateViews() {
 		rotation->SetEnabledFunc([] {
 			return !g_Config.bSkipBufferEffects || g_Config.bSoftwareRendering;
 		});
+#if !defined(PPSSPP_SWITCH_SDL_LAUNCHER)
 		rotation->SetHideTitle(true);
+#endif
 
 		pspRotationGroup->Add(new CheckBox(&config.bRotateControlsWithScreen, gr->T("Rotate controls")))->SetEnabledFunc([&config]() -> bool {
 			return (!g_Config.bSkipBufferEffects || g_Config.bSoftwareRendering) && config.iInternalScreenRotation != 1;
 		});
 
-		Choice *center = rightColumn->Add(new ChoiceGroup())->Add(new Choice(di->T("Reset")));
-		center->OnClick.Add([this, &config, portrait, di](UI::EventParams &) {
+		const auto reset = [this, &config, portrait, di](UI::EventParams &) {
 			ConfirmAction(screenManager(), di->T("Reset"), [this, &config, portrait] {
 				// Hm, not really ideal to have to use strings here.
 				// The overlay is a choice of its own, not part of the size/position, so keep it.
@@ -347,7 +379,19 @@ void DisplayLayoutScreen::CreateViews() {
 				// Which checkboxes are shown depends on the rotation.
 				RecreateViews();
 			});
-		});
+		};
+#if defined(PPSSPP_SWITCH_SDL_LAUNCHER)
+		SwitchUI::MenuItem resetItem;
+		resetItem.icon = ImageID("I_QM_UNDO");
+		resetItem.title = di->T("Reset");
+		resetItem.action = [reset] {
+			UI::EventParams e{};
+			reset(e);
+		};
+		page.header->Add(new SwitchUI::MenuPill(resetItem));
+#else
+		rightColumn->Add(new ChoiceGroup())->Add(new Choice(di->T("Reset")))->OnClick.Add(reset);
+#endif
 
 		mode_ = new ChoiceStrip(ORIENT_HORIZONTAL, new LinearLayoutParams(WRAP_CONTENT, WRAP_CONTENT));
 		mode_->AddChoice(sy->T("Off"));
@@ -360,13 +404,14 @@ void DisplayLayoutScreen::CreateViews() {
 		bottomControls->Add(mode_);
 	}
 
-	if (portrait) {
-		leftColumn->Add(new Spacer(24.0f));
-	}
-
 	if (!IsVREnabled()) {
 		static const char *bufFilters[] = { "Linear", "Nearest", };
-		leftColumn->Add(new PopupMultiChoice(&config.iDisplayFilter, gr->T("Screen Scaling Filter"), bufFilters, 1, ARRAY_SIZE(bufFilters), I18NCat::GRAPHICS, screenManager()));
+#if defined(PPSSPP_SWITCH_SDL_LAUNCHER)
+		LinearLayout *filterGroup = leftColumn->Add(new ChoiceGroup());
+#else
+		LinearLayout *filterGroup = leftColumn;
+#endif
+		filterGroup->Add(new PopupMultiChoice(&config.iDisplayFilter, gr->T("Screen Scaling Filter"), bufFilters, 1, ARRAY_SIZE(bufFilters), I18NCat::GRAPHICS, screenManager()));
 
 		// Overlays (bezels), from PSP/OVERLAYS. Rescanned each time, so new files show up without a restart.
 		ReloadAllOverlayInfo();
@@ -404,6 +449,23 @@ void DisplayLayoutScreen::CreateViews() {
 		const DeviceOrientation orientation = GetDeviceOrientation();
 		browseOverlay->OnClick.Add([this, orientation](UI::EventParams &) {
 			auto gr = GetI18NCategory(I18NCat::GRAPHICS);
+#if PPSSPP_PLATFORM(SWITCH)
+			Path start = GetSysDirectory(DIRECTORY_CUSTOM_OVERLAYS);
+			if (!File::Exists(start)) {
+				start = GetSysDirectory(DIRECTORY_MEMSTICK_ROOT);
+			}
+			screenManager()->push(CreateSwitchImagePickerScreen(start, [this, orientation](const Path &source) {
+				std::string id;
+				if (!source.empty() && ImportOverlayImage(source, &id)) {
+					g_Config.GetDisplayLayoutConfig(orientation).sOverlay = id;
+					NotifyPostChanges();
+					RecreateViews();
+				} else if (!source.empty()) {
+					auto gr = GetI18NCategory(I18NCat::GRAPHICS);
+					g_OSD.Show(OSDType::MESSAGE_ERROR, gr->T("Overlay images must be PNG files"));
+				}
+			}));
+#else
 			const Path savePath = GetSysDirectory(DIRECTORY_CUSTOM_OVERLAYS) / "imported.png";
 			System_BrowseForImage(GetRequesterToken(), gr->T("Load overlay image..."), savePath, [this, orientation, savePath](std::string_view value, int converted) {
 				// If the platform converted the image, it's been saved to savePath already.
@@ -420,6 +482,7 @@ void DisplayLayoutScreen::CreateViews() {
 					g_OSD.Show(OSDType::MESSAGE_ERROR, gr->T("Overlay images must be PNG files"));
 				}
 			});
+#endif
 		});
 	}
 
@@ -431,9 +494,12 @@ void DisplayLayoutScreen::CreateViews() {
 		return g_Config.bStereoRendering && multiViewSupported;
 	};
 
-	leftColumn->SetRoundCorners();
-
-	leftColumn->Add(new ItemHeader(gr->T("Postprocessing shaders")));
+#if defined(PPSSPP_SWITCH_SDL_LAUNCHER)
+	LinearLayout *shaderColumn = leftColumn->Add(new ChoiceGroup(gr->T("Postprocessing shaders")));
+#else
+	LinearLayout *shaderColumn = leftColumn;
+	shaderColumn->Add(new ItemHeader(gr->T("Postprocessing shaders")));
+#endif
 
 	std::set<std::string> alreadyAddedShader;
 	// If there's a single post shader and we're just entering the dialog,
@@ -456,12 +522,16 @@ void DisplayLayoutScreen::CreateViews() {
 
 		LinearLayout *shaderRow = new LinearLayout(ORIENT_HORIZONTAL, new LinearLayoutParams(UI::FILL_PARENT, UI::WRAP_CONTENT));
 		shaderRow->SetSpacing(4.0f);
-		leftColumn->Add(shaderRow);
+		shaderColumn->Add(shaderRow);
 
 		if (shaderNames_[i] != "Off") {
 			postProcChoice_ = shaderRow->Add(new ChoiceWithValueDisplay(&shaderNames_[i], "", &PostShaderTranslateName, new LinearLayoutParams(1.0f)));
 		} else {
+#if defined(PPSSPP_SWITCH_SDL_LAUNCHER)
+			postProcChoice_ = shaderRow->Add(new Choice(gr->T("Add postprocessing shader"), ImageID("I_PLUS")));
+#else
 			postProcChoice_ = shaderRow->Add(new Choice(ImageID("I_PLUS")));
+#endif
 			postProcChoice_->SetRoundCorners(RoundCorners::Bottom);
 		}
 		postProcChoice_->OnClick.Add([=](EventParams &e) {
@@ -557,7 +627,7 @@ void DisplayLayoutScreen::CreateViews() {
 			alreadyAddedShader.insert(shaderInfo->section);
 
 			LinearLayout *settingContainer = new LinearLayout(ORIENT_VERTICAL, new LinearLayoutParams(UI::FILL_PARENT, UI::WRAP_CONTENT, UI::Margins(24.0f, 0.0f, 0.0f, 0.0f)));
-			leftColumn->Add(settingContainer);
+			shaderColumn->Add(settingContainer);
 			for (size_t i = 0; i < ARRAY_SIZE(shaderInfo->settings); ++i) {
 				auto &setting = shaderInfo->settings[i];
 				if (!setting.name.empty()) {
