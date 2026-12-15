@@ -5,7 +5,7 @@ The Switch release build uses devkitA64/libnx, a pinned devkitPro SDL3 revision,
 - `dist/PPSSPP.nro`: the complete emulator with the standard PPSSPP frontend.
 - `dist/PPSSPP-build.txt`: source, dependency, compiler, and SHA-256 metadata.
 
-The Mesa 26.2.2 SDK is not stored in this repository. Extract the user-provided SDK outside the source tree. If it is installed at `/opt/devkitpro/portlibs/switch`, run:
+The Mesa 26.3.1 SDK (`mesa-26.3.1-switch-unified-horizon-sdk.zip`, which `scripts/build-switch.sh` checks by SHA-256) is not stored in this repository. Extract the user-provided SDK outside the source tree. If it is installed at `/opt/devkitpro/portlibs/switch`, run:
 
 ```sh
 bash scripts/build-switch.sh
