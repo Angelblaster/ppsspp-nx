@@ -357,6 +357,11 @@ void EmuScreen::ProcessGameBoot(const Path &filename) {
 		g_OSD.Show(OSDType::MESSAGE_WARNING, "Hardware transform is disabled (developer)");
 	}
 
+	if (!g_Config.bFastMemory) {
+		// Only developers should ever see this.
+		g_OSD.Show(OSDType::MESSAGE_WARNING, "Fast memory is disabled (developer)");
+	}
+
 	if (g_Config.bTiltInputEnabled && g_Config.iTiltInputType != 0 && System_GetPropertyBool(SYSPROP_HAS_ACCELEROMETER)) {
 		auto co = GetI18NCategory(I18NCat::CONTROLS);
 		auto di = GetI18NCategory(I18NCat::DIALOG);
@@ -444,10 +449,11 @@ void EmuScreen::ProcessGameBoot(const Path &filename) {
 	_dbg_assert_(loadingViewVisible_);
 	_dbg_assert_(loadingViewColor_);
 
-	if (loadingViewColor_)
-		loadingViewColor_->Divert(0xFFFFFFFF, 0.75f);
-	if (loadingViewVisible_)
-		loadingViewVisible_->Divert(UI::V_VISIBLE, 0.75f);
+	if (gameBoot_ && gameBoot_->IsPlaying()) {
+		loadingAfterIntro_ = true;
+	} else {
+		showLoadingView();
+	}
 
 	screenManager()->getDrawContext()->ResetStats();
 
@@ -545,6 +551,13 @@ void EmuScreen::bootComplete() {
 		// Stereo rendering is experimental, so let's notify the user it's being used.
 		// Carefully reuse translations for this rare warning.
 		g_OSD.Show(OSDType::MESSAGE_WARNING, std::string(gr->T("Stereo rendering")) + ": " + std::string(di->T("Enabled")));
+	}
+
+	if (g_Config.b3DCameraHacks && System_GetPropertyInt(SYSPROP_DEVICE_TYPE) != DEVICE_TYPE_VR) {
+		// They change how games look, so say they're on.
+		auto gr = GetI18NCategory(I18NCat::GRAPHICS);
+		auto di = GetI18NCategory(I18NCat::DIALOG);
+		g_OSD.Show(OSDType::MESSAGE_WARNING, std::string(gr->T("3D camera hacks")) + ": " + std::string(di->T("Enabled")));
 	}
 
 	saveStateSlot_ = SaveState::GetCurrentSlot();
@@ -1555,6 +1568,13 @@ void EmuScreen::CreateViews() {
 	loadingBG->SetVisibility(V_INVISIBLE);
 }
 
+void EmuScreen::showLoadingView() {
+	if (loadingViewColor_)
+		loadingViewColor_->Divert(0xFFFFFFFF, 0.75f);
+	if (loadingViewVisible_)
+		loadingViewVisible_->Divert(UI::V_VISIBLE, 0.75f);
+}
+
 void EmuScreen::deviceLost() {
 	// A boot in progress only creates the GPU from PSP_InitUpdate, which doesn't run while the device is lost.
 	UIScreen::deviceLost();
@@ -1633,6 +1653,13 @@ void EmuScreen::update() {
 
 	if (gameBoot_) {
 		gameBoot_->Update();
+	}
+	if (loadingAfterIntro_ && !(gameBoot_ && gameBoot_->IsPlaying())) {
+		loadingAfterIntro_ = false;
+		// Only if the game is still loading.
+		if (bootPending_) {
+			showLoadingView();
+		}
 	}
 
 	// The HOME button's quit screen.
@@ -1919,7 +1946,8 @@ ScreenRenderFlags EmuScreen::PreRender(ScreenRenderMode mode) {
 	}
 
 	using namespace Draw;
-	skipBufferEffects_ = g_Config.bSkipBufferEffects;
+	// The software renderer always renders buffered (see System.cpp), so it can't run inside the backbuffer pass.
+	skipBufferEffects_ = g_Config.bSkipBufferEffects && !g_Config.bSoftwareRendering;
 	UpdateGameOutput();
 	if (!skipBufferEffects_ && PSP_IsInited()) {
 		if (ShouldRunEmulation(mode)) {
