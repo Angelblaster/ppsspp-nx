@@ -1525,7 +1525,8 @@ void Launcher::EditCheats(Entry &entry) {
 				 const bool ok =
 					 ImportCheatsFromDatabase(GetSysDirectory(DIRECTORY_CHEATS) / "cheat.db", entry.id, engine.CheatFilename(), &count);
 				 Message("Import Cheats",
-						 ok ? StringFromFormat("Imported %d cheat lines", count) : "Could not import cheats for this game.");
+						 ok ? StringFromFormat(Tr("Imported %d cheat lines").data(), count)
+							: std::string(Tr("Could not import cheats for this game.")));
 				 g_Config.bReloadCheats = true;
 			 }},
 			{"Import cheat file", ">",
@@ -1719,7 +1720,7 @@ void Launcher::AchievementBrowser(Entry *entry) {
 							 const auto *achievement = list->buckets[b].achievements[i];
 							 const std::string title = achievement->title, detail = achievement->description;
 							 rows.push_back({title,
-											 StringFromFormat("%u pts - %s", achievement->points,
+											 StringFromFormat(Tr("%u pts - %s").data(), achievement->points,
 															  std::string(Tr(achievement->unlocked ? "Unlocked" : "Locked")).c_str()),
 											 [this, title, detail](int) { Message(title, detail); }});
 						 }

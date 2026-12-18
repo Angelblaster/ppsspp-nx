@@ -37,7 +37,7 @@ void BuildToolsSettings(SettingsPage *page) {
 #if PPSSPP_PLATFORM(SWITCH)
 	page->Custom("Steam Grid DB API Key", [host](UI::ViewGroup *parent) -> UI::View * {
 		auto choice = parent->Add(new PopupTextInputChoice(host->PageRequesterToken(), &g_Config.sSteamGridDBAPIKey,
-			"Steam Grid DB API Key", "", 256, host->PageScreenManager()));
+			T(I18NCat::MAINSETTINGS, "Steam Grid DB API Key"), "", 256, host->PageScreenManager()));
 		choice->SetPasswordDisplay();
 		return choice;
 	});
