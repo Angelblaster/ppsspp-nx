@@ -3,8 +3,9 @@
 // it under the terms of the GNU General Public License, version 2 or later.
 
 // Methods are extracted from production code by test-deko3d-lsfg-context.py.
-#include "Common/GPU/Deko3D/LSFGFramePacer.h"
+#include "Common/GPU/SwitchLSFGScheduler.h"
 #include "Common/GPU/Deko3D/LSFGShaders.h"
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cassert>
@@ -20,10 +21,13 @@
 
 bool installed = true, available = false, highRate = false;
 unsigned nvkChanges = 0, preparations = 0, generations = 0, resets = 0, waits = 0, allocations = 0, liveResources = 0;
-std::atomic_bool s_installed{false}, s_prepared{false}, s_available{false}, s_enabledRequested{false};
-std::atomic_bool s_highRatePassthrough{false}, s_resetSessionRequested{false}, s_deko3d{false};
+std::atomic_bool s_installed{false}, s_prepared{false}, s_available{false}, s_preparing{false}, s_enabledRequested{false};
+std::atomic_bool s_highRatePassthrough{false}, s_resetSessionRequested{false}, s_deko3d{false}, s_fp16Configured{false};
 std::atomic_int s_sessionOverride{-1};
-std::atomic_uint32_t s_speedControlState{0};
+std::atomic_uint32_t s_speedControlState{0}, s_lastGeneratedCount{0};
+std::atomic_uint64_t s_uniqueFrameSeq{0}, s_saltyLastUniqueSeq{0};
+uint64_t s_vkLastUniqueSeq = 0;
+SwitchLSFGScheduler s_scheduler;
 float s_flowScale = .25f;
 bool s_performanceMode = true;
 const char *SwitchLSFG_DllPath() { return "Lossless.dll"; }
@@ -38,13 +42,24 @@ struct {
 	bool bSwitchFrameGeneration = true;
 	float fSwitchFrameGenerationFlowScale = .25f;
 	bool bSwitchFrameGenerationPerformance = true;
+	int iSwitchFrameGenerationMode = 1;
+	int iSwitchFrameGenerationMultiplier = 2;
+	int iSwitchFrameGenerationTargetFps = 0;
+	bool bSwitchFrameGenerationFp16 = false;
 } g_Config;
 struct SwitchLSFGDekoState {
 	bool enabled = false, active = false, resetSession = false;
 	uint32_t speedControlState = 0;
 	float flowScale = .25f;
 	bool performance = true;
+	bool highRefresh = false;
+	SwitchLSFGMode mode = SwitchLSFGMode::Adaptive;
+	uint32_t multiplier = 2;
+	uint32_t targetFps = 0;
+	bool fp16 = false;
 };
+void SwitchLSFG_Configure(bool prepared, float flowScale, bool performanceMode, bool deko3d = false, bool fp16 = false);
+void SwitchLSFG_SetDekoStatus(bool available, bool highRate, bool preparing = false);
 // CONTROL_IMPLEMENTATIONS
 
 enum { DkResult_Success, DkResult_Fail, DkBarrier_Full, DkInvalidateFlags_Image, DkBlitFlag_FilterNearest };
@@ -92,6 +107,7 @@ struct CmdBuf {
 } // namespace dk
 struct Device {
 	int device = 1;
+	uint64_t nextImage = 1;
 	Queue queue;
 	dk::UniqueMemBlock Allocate(unsigned, unsigned, const char *) {
 		++allocations;
@@ -106,11 +122,23 @@ struct Device {
 };
 std::shared_ptr<Device> device = std::make_shared<Device>();
 struct Image {
+	std::shared_ptr<Device> owner;
 	DkImage image;
+	DkImageView view{};
+	uint64_t identity = 0;
 	int width = 1280, height = 720;
 	dk::UniqueMemBlock memory;
-	Image(unsigned id) : image{id}, memory(device->Allocate(1, 0, "image")) {}
-	~Image() { device->Retire(std::move(memory)); }
+	Image() = default;
+	Image(unsigned id) : owner(device), image{id}, memory(device->Allocate(1, 0, "image")) {}
+	~Image() {
+		if (owner) {
+			owner->Retire(std::move(memory));
+		}
+	}
+	template <class T> void Dimensions(const T &desc) {
+		width = desc.width;
+		height = desc.height;
+	}
 	int Width() const { return width; }
 	int Height() const { return height; }
 };
@@ -128,6 +156,8 @@ namespace Deko3DLSFG {
 struct Config {
 	bool performance = true;
 	unsigned flowDenominator = 4;
+	unsigned generatedFrames = 1;
+	bool useFp16 = false;
 };
 struct Services {
 	int device;
@@ -138,6 +168,7 @@ struct Services {
 };
 bool failRuntime = false, failInitialization = false, failPreparation = false;
 struct FrameGenerator {
+	DkImage input{800};
 	DkImage output{900};
 	unsigned frames = 0;
 	dk::UniqueMemBlock memory = device->Allocate(1, 0, "generator");
@@ -146,21 +177,27 @@ struct FrameGenerator {
 		++resets;
 		frames = 0;
 	}
-	bool Generate(void *, const DkImage &, unsigned, unsigned) {
+	uint32_t Generate(void *, const DkImage &, unsigned, unsigned, const float *, uint32_t count) {
+		++frames;
+		if (failRuntime || count == 0 || frames <= 2) {
+			return 0;
+		}
 		++generations;
-		return ++frames > 2 && !failRuntime;
+		return count > 3 ? 3 : count;
 	}
 	bool Failed() const { return failRuntime; }
-	const DkImage *GeneratedImage() const { return &output; }
+	const DkImage *InputImage() const { return &input; }
+	const DkImage *GeneratedImage(uint32_t = 0) const { return &output; }
 };
 std::unique_ptr<FrameGenerator> CreateFrameGenerator(Services, Config, const std::string &directory, unsigned width, unsigned height) {
 	assert(!directory.empty() && width == 1280 && height == 720);
 	return failInitialization ? nullptr : std::make_unique<FrameGenerator>();
 }
-PreparedShaders PrepareShaders(bool performance, const std::atomic<bool> &cancel, const std::string &, const std::string &) {
+PreparedShaders PrepareShaders(bool performance, bool requestFp16, const std::atomic<bool> &cancel, const std::string &, const std::string &) {
 	std::this_thread::sleep_for(std::chrono::milliseconds(2));
 	PreparedShaders result;
 	result.cancelled = cancel;
+	result.usedFp16 = requestFp16;
 	result.directory = performance ? "performance" : "quality";
 	if (failPreparation) {
 		result.error = "injected preparation failure";
@@ -176,7 +213,7 @@ void SetCurrentThreadAffinity(ThreadAffinityRole) {}
 #define INFO_LOG(...) ((void)0)
 #define ERROR_LOG(...) ((void)0)
 template <class... T> std::string StringFromFormat(const char *, T...) { return {}; }
-void saltynx_frame(int) { ++actualPresents; }
+void saltynx_frame_count(int, uint32_t count) { actualPresents += count ? count : 1u; }
 enum class PresentMode { FIFO, IMMEDIATE };
 enum class TextureType { LINEAR2D };
 enum class DataFormat { R8G8B8A8_UNORM };
@@ -194,17 +231,26 @@ struct Context {
 	std::shared_ptr<Device> device_ = device;
 	std::array<Ref<Image>, 3> backbuffers_;
 	Ref<Image> generatedDisplay_;
+	const DkImage *generatedInput_ = nullptr;
 	Image window{50};
 	Image *primarySwapchain_ = &window;
 	std::unique_ptr<Deko3DLSFG::FrameGenerator> frameGenerator_;
-	Deko3DLSFG::FramePacer framePacer_;
+	SwitchLSFGScheduler frameScheduler_;
 	Deko3DLSFG::Config frameGenerationConfig_;
 	SwitchLSFGDekoState frameGenerationState_;
+	struct PreparedShaderCacheEntry {
+		std::string directory;
+		bool usedFp16 = false;
+	};
+	PreparedShaderCacheEntry frameShaderCache_[4];
+	bool framePreparationAttempted_[4]{};
 	std::future<Deko3DLSFG::PreparedShaders> framePreparation_;
 	std::thread framePreparationThread_;
 	std::shared_ptr<std::atomic<bool>> framePreparationCancel_;
 	std::string frameShaderDirectory_;
+	bool framePreparedFp16_ = false, framePreparationFp16_ = false;
 	bool framePreparationPerformance_ = true, framePreparationStarted_ = false, frameGenerationFailed_ = false;
+	uint64_t lastUniqueFrameSeq_ = 0;
 	bool active_ = false, displayUsed_ = true, stateDirty_ = false, targetBound_ = false;
 	int frameGenerationDecision_ = -1, acquired_ = -1;
 	unsigned frameIndex_ = 0, frameCount_ = 0;
@@ -253,6 +299,7 @@ struct Context {
 		targetBound_ = false;
 	}
 	bool ReportQueueFault(const char *) { return queueFault; }
+	bool EnsureSwapchain() { return true; }
 	Image *CreateImage(TextureDesc desc, bool render, bool zeroFill) {
 		assert(render && zeroFill && desc.width == 1280 && desc.height == 720);
 		return new Image(800);
@@ -353,7 +400,7 @@ int main() {
 		ui = UISTATE_INGAME;
 		g_Config.fSwitchFrameGenerationFlowScale = .5f;
 		c.Frame();
-		assert(c.frameGenerationConfig_.flowDenominator == 2 && allocations == initialAllocations + 2);
+		assert(c.frameGenerationConfig_.flowDenominator == 2 && allocations == initialAllocations + 1);
 		g_Config.bSwitchFrameGenerationPerformance = false;
 		c.UpdateFrameGeneration();
 		c.Ready();
@@ -380,7 +427,7 @@ int main() {
 		Deko3DLSFG::failRuntime = false;
 	}
 	// Rapid quality changes cancel the old worker and discard its result.
-	g_Config = {true, .25f, true};
+	g_Config = {true, .25f, true, 1, 2, 0, false};
 	{
 		Context c;
 		c.UpdateFrameGeneration();
@@ -405,7 +452,7 @@ int main() {
 		assert(c.frameGenerationFailed_ && !c.frameGenerator_ && !c.generatedDisplay_);
 	}
 	Deko3DLSFG::failInitialization = false;
-	g_Config = {true, .25f, true};
+	g_Config = {true, .25f, true, 1, 2, 0, false};
 	{
 		Context c;
 		c.Ready();
