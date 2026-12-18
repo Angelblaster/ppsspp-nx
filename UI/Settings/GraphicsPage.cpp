@@ -103,29 +103,30 @@ void BuildSwitchFrameGenPage(SettingsPage *page) {
 			return isDeko ? (SwitchLSFG_IsEnabled() || SwitchLSFG_IsAvailable() || lsfgPrepared)
 						  : (lsfgPrepared && (SwitchLSFG_IsEnabled() || SwitchLSFG_IsAvailable()));
 		})
-		.Hint(SettingText::Raw(!isDeko && inGame && !lsfgPrepared
+		.Hint(!isDeko && inGame && !lsfgPrepared
 			? "On Vulkan, enable LSFG before launching the game. MAKO Scaler and SMAA work without it."
-			: "Synthesizes intermediate frames from Lossless.dll."));
+			: "Synthesizes intermediate frames from Lossless.dll.");
 
 	const bool lsfgShown = inGame ? (isDeko ? SwitchLSFG_IsEnabled() : (lsfgPrepared && SwitchLSFG_IsEnabled()))
 								  : g_Config.bSwitchFrameGeneration;
 	if (!inGame) {
-		page->Info("Lossless.dll", installed ? "Installed" : "Not installed");
+		page->Info("Lossless.dll", T(I18NCat::GRAPHICS, installed ? "Installed" : "Not installed"));
 	}
 
 	if (inGame) {
 		page->Custom("Status", [](UI::ViewGroup *parent) -> UI::View * {
-			return parent->Add(new LiveLsfgStatusItem("Status", []() -> std::string {
+			return parent->Add(new LiveLsfgStatusItem(T(I18NCat::GRAPHICS, "Status"), []() -> std::string {
 				if (!SwitchLSFG_IsEnabled())
-					return "Off";
+					return std::string(T(I18NCat::GRAPHICS, "Off"));
 				if (SwitchLSFG_IsPreparing())
-					return "Preparing...";
+					return std::string(T(I18NCat::GRAPHICS, "Preparing..."));
 				if (SwitchLSFG_IsHighRatePassthrough())
-					return "Native rate";
+					return std::string(T(I18NCat::GRAPHICS, "Native rate"));
 				if (SwitchLSFG_GetMode() == SwitchLSFGMode::Fixed)
-					return StringFromFormat("Fixed %ux", SwitchLSFG_GetMultiplier());
+					return StringFromFormat(T(I18NCat::GRAPHICS, "Fixed %ux").data(), SwitchLSFG_GetMultiplier());
 				const uint32_t target = SwitchLSFG_GetTargetFps();
-				return target > 0u ? StringFromFormat("Adaptive (%u FPS)", target) : "Adaptive";
+				return target > 0u ? StringFromFormat(T(I18NCat::GRAPHICS, "Adaptive (%u FPS)").data(), target)
+								   : std::string(T(I18NCat::GRAPHICS, "Adaptive"));
 			}));
 		});
 	}
@@ -203,7 +204,7 @@ void BuildSwitchFrameGenPage(SettingsPage *page) {
 				return false;
 			return isDeko ? SwitchLSFG_DllInstalled() : (!inGame && SwitchLSFG_DllInstalled());
 		})
-		.Hint(SettingText::Raw("Switch 2 only. Uses FP16 compute shaders with automatic FP32 fallback."));
+		.Hint("Switch 2 only. Uses FP16 compute shaders with automatic FP32 fallback.");
 
 	page->Bool(&g_Config.bSwitchFrameGeneration120Hz, "120 Hz Docked Mode")
 		.Visible(lsfgShown)
@@ -216,12 +217,12 @@ void BuildSwitchFrameGenPage(SettingsPage *page) {
 			if (host)
 				host->RecreatePageViews();
 		})
-		.Hint(SettingText::Raw("Open sharpened cubic spatial upscaler (no Lossless.dll required)."));
+		.Hint("Open sharpened cubic spatial upscaler (no Lossless.dll required).");
 	page->IntSlider(&g_Config.iSwitchMakoScalerSharpness, 0, 100, "MAKO Scaler sharpness")
 		.Default(50).Step(5).Format("%d%%").LiveUpdate()
 		.Visible(g_Config.bSwitchMakoScaler);
 	page->Bool(&g_Config.bSwitchMakoSMAA, "MAKO SMAA")
-		.Hint(SettingText::Raw("Open SMAA 1x (HIGH) anti-aliasing (no Lossless.dll required)."));
+		.Hint("Open SMAA 1x (HIGH) anti-aliasing (no Lossless.dll required).");
 }
 #endif
 
